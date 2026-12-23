@@ -25,7 +25,7 @@ no wildcard. They are grouped into readable bundles in the SAii composer.
 | Scope               | Capability                                                                                                                |
 | :------------------ | :------------------------------------------------------------------------------------------------------------------------ |
 | `playlists:read`    | Read playlist metadata (`list_playlists`, `get_playlist`)                                                                 |
-| `slides:read`       | Read playlist slides and slide detail (`list_playlist_slides`, `get_slide`)                                               |
+| `slides:read`       | Read playlist slides and slide detail (`list_playlist_slides`, `get_slide`), and get the client preview page for a slide (`preview_slide`) |
 | `playlists:write`   | Create, update and delete owned playlists (`create_playlist`, `update_playlist`, `delete_playlist`)                       |
 | `slides:write`      | Create, update, delete and reorder slides in owned playlists (`create_slide`, `update_slide`, `delete_slide`, `reorder_slides`) |
 | `data-sources:read` | Read visible data source tables, fields and rows (`list_data_sources`, `get_data_source`, `list_data_source_rows`)        |

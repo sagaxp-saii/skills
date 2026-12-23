@@ -250,6 +250,59 @@ inner `width`/`height`. Use a bare `Img` only when copying an existing,
 already-valid element and a placeholder is not suitable; even then keep its
 natural `width`/`height` and adjust only `scaleX`/`scaleY` uniformly.
 
+### Agent-owned hydration and templates
+
+The MCP write tools store your scene JSON verbatim. They never resolve user
+variables, data sources, product groups, or other bindings. **When you write a
+binding, you also own its hydrated value:**
+
+- Whenever an element carries a binding in `userVariables.variables` (or
+  product-group metadata), also write the concrete value you want rendered into
+  the matching standard SDK field: `text`, `url`, `colorsManager.fill`,
+  `strokeManager.color`, `element.text`, `element.url`, and so on. The stored
+  standard field is what SAii previews and players render. Opening the slide in
+  the SAii composer will rehydrate/re-evaluate bindings and overwrite those
+  values. Never leave a standard field empty expecting the preview or player
+  to resolve it.
+- **Empty placeholders are valid by design.** An `ImagePlaceholder` or
+  `TextboxPlaceholder` with no `element` (or a `TextboxPlaceholder` whose inner
+  text is empty) renders as an empty placeholder frame. This is the normal way
+  to prepare a **template slide**: lay out the frames, leave them empty, and
+  let the user drop images/text in the SAii composer. Do not fill them with
+  dummy content. For example, a user may ask: *"Create a template slide: do the
+  layout, I will open it in the composer to add the images."*
+- **Unlinked product groups are valid too.** For a product ad where the user
+  will link the data source later in the composer, create title/image/price
+  placeholders that share one `userVariables.productGroup.uid`, with
+  `type: "text"`, `type: "image"` and `type: "price"` respectively. Keep
+  concrete fallback values in the standard fields (title text, image
+  `element.url`, formatted price text) and omit `datasetId`, `datasetCol` and
+  `datasetLineUuid`: do not invent data-source identifiers. A price
+  `TextboxPlaceholder` also needs its `userVariables.price` display config, for
+  example:
+
+```json
+{
+  "userVariables": {
+    "productGroup": { "uid": "5d6f1a9c-8b2e-4c3d-9a1b-2c3d4e5f6a7b", "type": "price" },
+    "price": {
+      "uuid": "0e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b",
+      "input": 49.9,
+      "decimal": 2,
+      "separator": ",",
+      "currency": "€",
+      "currencyPosition": "after",
+      "strikeThrough": false,
+      "smallDecimals": false,
+      "smallSeparator": false
+    }
+  }
+}
+```
+
+  The user can link that group to a data source in the composer afterwards;
+  until then the stored fallback title/image/price is what the preview shows.
+
 ### User variables
 
 User variables let a composer or player substitute account, organisation,
@@ -286,16 +339,60 @@ On an element, a binding lives in `element.userVariables.variables`:
   UUID, type, scope, value and `multiple` fields intact).
 - `overriden` marks a variable overridden by a playlist-level data set.
 - Prefer binding variables to ordinary elements (`Textbox`, `Rect`) or to an
-  `ImagePlaceholder` created as described above. Other placeholder types
-  (`TextboxPlaceholder`, `*Placeholder` variants) depend on composer-side
-  hydration and should not be created by hand unless copied from an existing
-  slide.
+  `ImagePlaceholder` created as described above. For template slides and
+  unlinked product groups, `TextboxPlaceholder`, `ImagePlaceholder` and
+  `QrPlaceholder` can be created deliberately as empty frames; copy the shape
+  from an existing slide when possible and remember that the stored standard
+  fields are what gets rendered (see "Agent-owned hydration and templates").
 - `scene.userVariables` on the slide is optional; keep `{}` unless you know the
   exact contract for that slide.
 - Playlist-level variable data sets and overrides live in the playlist
   `metadatas` (`variablesDataSets`, `appliedVariablesDataSetUuid`).
   Do not rewrite them by hand unless the user explicitly asks; they are
   composer-owned structures.
+
+## Visual validation (preview)
+
+- `get_slide` returns the stored scene and a list thumbnail (at most about
+  384 px). Thumbnails are produced by the SAii composer editor; MCP writes can
+  leave them stale or empty. **Never use the `get_slide` thumbnail as a
+  fidelity check.**
+- SAii slide preview is rendered **client-side** by the SAii composer preview
+  page; the server does not render slides. Call the MCP tool `preview_slide`
+  (`{ playlistUuid, slideUuid }`, scope `slides:read`, read-only): it renders
+  nothing server-side and returns the preview page URL plus the page contract.
+  Typical `structuredContent` fields:
+  - `url` — the client preview page for this slide (for example
+    `https://<composer-host>/preview/slide`);
+  - `mode: "client-inject"`, meaning you supply the scene JSON from your own
+    MCP calls (`get_slide`, `create_slide`, `update_slide`);
+  - `readySelector: "[data-preview-ready=\"true\"]"` and
+    `readyGlobal: "window.__SAII_PREVIEW_READY__"` — wait for these before
+    capturing;
+  - `screenshotHook: "window.saiiPreview.takeScreenshot"` — the page helper
+    returning the capture data;
+  - `hydration: "stored_snapshot"` — the page renders the stored scene as-is.
+  If the preview page is not configured on the server, the tool returns
+  `PREVIEW_UNAVAILABLE`; tell the user preview is not configured instead of
+  guessing a URL.
+- Open the returned `url` in a browser or a **local headless Chromium**
+  (for example your browser automation tool or Playwright), inject the stored
+  scene JSON through the preview page's scene-injection hook, wait for the
+  fonts and the ready signal, take a screenshot locally, inspect it, and
+  iterate. Never put the MCP key in a URL. The preview page URL is provided by
+  the MCP tool; do not hardcode a workspace host or derive it from the MCP
+  endpoint host.
+- The preview renders the **stored scene as-is**, with no variable,
+  data-source or product-group hydration: make sure the standard fields carry
+  the values you expect (see "Agent-owned hydration and templates"). Empty
+  placeholders render empty by design. Fonts are fetched from SAii by the
+  preview page, so organisation fonts can render in a local browser/Chromium
+  without being installed on the machine; wait for the font-ready signal before
+  capturing.
+- If your harness has no preview page, browser tool, or the server returns
+  `PREVIEW_UNAVAILABLE`, validate the document structurally with `get_slide`
+  and tell the user which visual aspects were not checked; do not claim visual
+  verification from the thumbnail.
 
 ## Media in slides
 
