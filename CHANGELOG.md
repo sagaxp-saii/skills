@@ -17,6 +17,29 @@ follow the repository git tags.
   rewriting `width`/`height`.
 - Language rule: after a copied "Tell your agent" install prompt, agents reply
   in the user's conversation language while skill files stay in English.
+- Authoring guidance from real slide builds: replacing the seeded slide after
+  resizing the canvas, the `get_slide` document wrapper, element shape
+  fidelity, reusing an existing theme or template, product data in data
+  sources, relative `/uploads/...` asset URLs and natural dimensions, and a
+  local HTML preview workflow when no renderer is available.
+- Reused-shape fidelity: scale decorative `Path` shapes uniformly on both axes,
+  wrap copy instead of stretching panels, and verify text ink keeps clear of
+  curved panel edges in the rasterized preview.
+- Connection troubleshooting: use the exact `/mcp` URL with no query string
+  (OpenCode remote MCP example with `codemode: false`), and never print
+  resolved harness configuration or debug dumps that can expose the key.
+- Brand consistency and intake: auditing existing playlists for palette,
+  typography, canvas, logo and layout tokens; separating brand-core invariants
+  from campaign themes; canonical multi-support matrices; element mapping for
+  final vs template slides; grouped clarifying questions with defaults; and
+  `faithful` / `balanced` / `bold` creativity levels with fixed invariants and
+  quality gates.
+
+- Dynamic product groups: binding product-driven text, image and price
+  placeholders to one data-source row through `userVariables.group` and
+  `userVariables.productGroup` (with `userVariables.price` and
+  `secondarySideBar` for prices), inner-element centring geometry, live-value
+  hydration for previews, and designing for column-wide value variability.
 
 ### Changed
 

@@ -43,24 +43,39 @@ than retrying in a loop.
    - `create_playlist` with `{ name, type? }` for a new one. It creates a
      `playlist` (when `type` is omitted) with the default canvas and a seeded
      blank first slide named `Slide #1`. The response carries the new playlist
-     `uuid` but no slides array.
-3. Inspect slides with `list_playlist_slides` and read the full document of a
-   slide with `get_slide` before editing it.
-4. Create a slide with `create_slide`:
+     `uuid` but no slides array. The default canvas is 1920×1080 with a
+     `#F4F4F4` editor background.
+3. **Match the canvas before authoring.** A playlist created for another format
+   starts at the 1920×1080 default. Call `update_playlist` with the target
+   `width`/`height` (plus optional `tags`, `editorBgColor`) right away. Then
+   fetch the seeded slide with `list_playlist_slides` (first position `0`,
+   `visible: true`, `duration: 0`, `unit: "px"`, default name `Slide #1`) and
+   replace it through `update_slide` with a `name` and the full `scene`. The
+   seeded slide keeps the old canvas size until its scene is replaced.
+4. Inspect slides with `list_playlist_slides` and read the full document of a
+   slide with `get_slide` before editing it. `get_slide` wraps the document as
+   `slide.scene = { scene: { ...canvas metadata... }, elements: [...] }`.
+   `slide.scene.scene` holds only canvas metadata (`width`, `height`,
+   `bgColor`, `dpi`, guidelines); the paint list is `slide.scene.elements`.
+   When a tool takes `scene`, send the whole `{ scene, elements }` object, not
+   the inner metadata object.
+5. Create a slide with `create_slide`:
    `{ playlistUuid, name?, scene?, position? }`.
    - `scene` omitted produces a blank document sized from the playlist canvas.
-   - `position` omitted appends the slide at the end.
-5. Update with `update_slide`
+   - `position` omitted appends the slide at the end. The seeded first slide
+     sits at position `0`.
+6. Update with `update_slide`
    (`{ playlistUuid, slideUuid, name?, scene?, duration?, visible?, palette?, unit?, metadatas? }`).
    It is a strict partial update: an unknown slide returns `SLIDE_NOT_FOUND` and
    is never created. **When `scene` is sent, it replaces the whole scene
    document, it is not merged.** Always send the complete document you want.
-6. Reorder with `reorder_slides`
+7. Reorder with `reorder_slides`
    (`{ playlistUuid, slideUuids }`). The list must contain every existing slide
    UUID exactly once, in the new order.
-7. Verify the result with `get_slide` (and `list_playlist_slides` for order and
+8. Verify the result with `get_slide` (and `list_playlist_slides` for order and
    positions). If the key lacks `slides:read`, say so instead of claiming the
-   change was verified.
+   change was verified. See [Verify without a renderer](#verify-without-a-renderer)
+   for checking a layout before and after the write.
 
 ## Scene document
 
@@ -153,7 +168,33 @@ Common fields:
 
 `Rect` and other shapes use the same common fields plus their own options;
 `Img` and `Video` reference media through their URL fields. Keep `id` unique
-within a slide, and keep `colorsManager.fill` in `#RRGGBBAA` form.
+within a slide (including inner `element.id` values), and keep
+`colorsManager.fill` in `#RRGGBBAA` form.
+
+### Element shape fidelity
+
+Real slides carry more manager fields than the minimum shown above. A scene is
+stored as-is, so a missing field may only surface when the slide is opened in
+the composer. Copy the shape of an existing element of the same `type` from a
+slide returned by `get_slide`. On recent slides:
+
+- `Rect`, `Textbox`, `Path` and `ImagePlaceholder` all carry `animations: []`,
+  `skewManager: { skewX: 0, skewY: 0 }` and
+  `flipManager: { flipX: false, flipY: false }`.
+- `Rect` carries `roundedManager: { rx, ry }` (set both above `0` for pills and
+  rounded cards).
+- `Textbox` carries `partialStyles: []`, `superscriptRange: null` and
+  `editable: true`.
+- `Path` coordinates in `path` are comma-separated
+  (`M,474.227,785.336,C,...`). Reuse the path string verbatim and size the
+  shape with `scaleX`/`scaleY` (reused theme shapes often keep their original
+  `width`/`height` and a scale around `0.36`) rather than rewriting coordinates.
+- Use descriptive `name` values ("Prix public", "Logo enseigne"): they become the
+  layer names in the composer.
+- Themed elements may carry `userVariables.variables` bindings to organisation
+  variables (for example `colorsManager.fill` → "Couleur primaire"). Static
+  `#RRGGBBAA` fills work for standalone slides; only keep a binding if you want
+  the variable-driven value, and copy the exact variable object.
 
 ### Images: prefer `ImagePlaceholder`
 
@@ -250,6 +291,83 @@ inner `width`/`height`. Use a bare `Img` only when copying an existing,
 already-valid element and a placeholder is not suitable; even then keep its
 natural `width`/`height` and adjust only `scaleX`/`scaleY` uniformly.
 
+### Asset URLs and natural dimensions
+
+- Media library items (`list_media`, `get_media`) and data-source media values
+  return **relative** `/uploads/...` paths, while slide documents store
+  **absolute** URLs (for example `https://api.beta.saii.app/uploads/...`).
+  Before putting an asset in a scene, turn `/uploads/...` into the absolute form
+  used by the workspace: copy the host from an existing scene URL, or prefix
+  the API host serving your MCP endpoint. Existing scenes and tool results can
+  come from different environments; confirm a plain `GET` returns `200`.
+- Uploaded `/uploads/...` assets are public: fetch them with a plain GET and
+  **no** `Authorization` header. The MCP key is only ever sent to `/mcp`.
+- Tool metadata does not always report pixel dimensions. Download the asset and
+  read its natural width/height before building an `ImagePlaceholder`; the
+  inner `Img` `width`/`height` must be those natural dimensions. Existing
+  elements are also a reliable source of natural dimensions for recurring
+  logos.
+- Product photos are often JPEGs on a white background. Place them on a white
+  `Rect` card (with `roundedManager`) inside a slightly offset tinted card for
+  a shadow, so the bitmap background blends into the card.
+
+### Verify without a renderer
+
+The MCP server stores scenes as-is and has no preview or validation tool.
+Thumbnails of slides written through MCP are tiny white placeholder WebPs
+until the slide is rendered in the SAii composer; a blank thumbnail does **not**
+mean the write failed. Verify with `get_slide`:
+
+- `scene.width`/`scene.height` match the playlist canvas and `bgColor` is set;
+- `elements` has the expected count and type breakdown (`Rect`, `Textbox`,
+  `ImagePlaceholder`, `Path`);
+- the expected texts, prices and `url` values are present and no element `id`
+  is duplicated (check inner `element.id` too).
+
+For a visual check, build a local HTML facsimile from the scene JSON and
+screenshot it with headless Chrome or Edge:
+
+1. For each element, render an absolutely positioned `div` at
+   `left`/`top` with `width × height`:
+   - `Rect`: background from `colorsManager.fill` (first 7 chars) and
+     `border-radius: roundedManager.rx`.
+   - `Textbox`: `left`/`top`, `width`, `font-family`, `font-size`,
+     `font-weight`, `line-height`, `color`, `text-align`, and
+     `white-space: pre-wrap`.
+   - `TextboxPlaceholder`: a flex frame at the outer `left`/`top`/`width`/
+     `height` aligned by `verticalAlign`, wrapping the inner `element.text` at
+     the outer width with `line-height = inner.fontSize × 1.13` px (see
+     [Dynamic product groups](#dynamic-product-groups)).
+   - `ImagePlaceholder`: an `<img>` filling the frame with
+     `object-fit: contain|cover`, inside a clipped flex container aligned by
+     `horizontalAlign`/`verticalAlign`.
+   - `Path`: an inline `<svg>` positioned at `left`/`top` with
+     `width = width × scaleX`, `height = height × scaleY`, `viewBox="0 0 width
+     height"` and `preserveAspectRatio="none"`. Convert the comma-separated
+     `path` to spaces for SVG `d` and keep `fill-rule`.
+2. Load the same web font (for example the Google Fonts CSS for `Barlow
+   Condensed`) with `display=block`, wait for the fonts, then render.
+3. Screenshot at `--window-size=W,H --force-device-scale-factor=1` with
+   `--headless=new --disable-gpu --hide-scrollbars --user-data-dir=<temp>`.
+   Headless Chrome may add a scrollbar or offset the capture; crop the image
+   back to `W×H` or verify its dimensions.
+4. For tight headlines, measure candidate strings with canvas
+   `measureText()` after `document.fonts.load()` and pick font sizes whose
+   width plus padding fits the textbox.
+5. Check copy against curved panels, not only against textbox bounds. When text
+   sits beside an organic `Path` or any clipped shape, measure the panel's
+   filled boundary row by row across the text's actual ink extents in the
+   rendered preview and keep a comfortable clearance (at least 16 px on a
+   794 px-wide canvas, or the same proportion at other sizes). A textbox
+   rectangle and `measureText()` advance width can look safe while final glyphs
+   overhang into the photo because of side bearings, accent overhang, or engine
+   font-width differences. Adjust the font size or wrapping, or scale the panel
+   uniformly, before writing the slide.
+
+The local preview is an approximation: SAii's engine may wrap or space text
+slightly differently. Keep textboxes a little wider than the measured text and
+rounded-panel padding generous.
+
 ### User variables
 
 User variables let a composer or player substitute account, organisation,
@@ -286,16 +404,203 @@ On an element, a binding lives in `element.userVariables.variables`:
   UUID, type, scope, value and `multiple` fields intact).
 - `overriden` marks a variable overridden by a playlist-level data set.
 - Prefer binding variables to ordinary elements (`Textbox`, `Rect`) or to an
-  `ImagePlaceholder` created as described above. Other placeholder types
-  (`TextboxPlaceholder`, `*Placeholder` variants) depend on composer-side
-  hydration and should not be created by hand unless copied from an existing
-  slide.
+  `ImagePlaceholder` created as described above. Dynamic product fields use the
+  product-group placeholders documented in
+  [Dynamic product groups](#dynamic-product-groups); for other
+  `*Placeholder` variants (`VideoPlaceholder`, `QrPlaceholder`), copy the shape
+  from an existing slide.
 - `scene.userVariables` on the slide is optional; keep `{}` unless you know the
   exact contract for that slide.
 - Playlist-level variable data sets and overrides live in the playlist
   `metadatas` (`variablesDataSets`, `appliedVariablesDataSetUuid`).
   Do not rewrite them by hand unless the user explicitly asks; they are
   composer-owned structures.
+
+### Dynamic product groups
+
+When a slide shows product data from a data source and the user wants to pick
+another product in the composer (for example "swap the product in this flyer"),
+do not hard-code the product fields as static text and images. Put every
+product-driven field in **one dynamic product group** bound to the data source
+row, so changing the product updates all of them together. This was validated
+in production slides: a flyer whose title, name, photo, price, unit, total and
+description all belong to the same group.
+
+**Outer elements.** Members are placeholders (`TextboxPlaceholder`,
+`ImagePlaceholder`) whose `userVariables` carry both the group and the binding:
+
+```json
+{
+  "userVariables": {
+    "group": { "name": "Groupe dynamique", "groupId": "<group-uuid>" },
+    "productGroup": {
+      "uid": "<group-uuid>",
+      "type": "text",
+      "datasetId": "<data-source-uuid>",
+      "datasetCol": "<column-uuid>",
+      "datasetLineUuid": "<row-uuid>",
+      "description": "Product name"
+    }
+  }
+}
+```
+
+- `groupId` and `productGroup.uid` are the **same** group UUID on every member;
+  generate one per product block.
+- `productGroup.type` is `"text"` (text column), `"image"` (media column) or
+  `"price"` (price column).
+- `datasetId` is the data source UUID, `datasetCol` the field/column UUID and
+  `datasetLineUuid` the currently selected row UUID.
+- Fields that repeat a column (for example the product name in a title and in a
+  price card) keep their own element with the same `datasetCol`.
+- **Price** members use `type: "price"` on a `TextboxPlaceholder`, plus a
+  `price` object and `secondarySideBar`:
+
+```json
+{
+  "userVariables": {
+    "group": { "name": "Groupe dynamique", "groupId": "<group-uuid>" },
+    "price": {
+      "uuid": "<price-variable-uuid>",
+      "input": 12.5,
+      "decimal": 2,
+      "currency": "€",
+      "separator": ",",
+      "smallDecimals": false,
+      "strikeThrough": false,
+      "smallSeparator": false,
+      "currencyPosition": "middle"
+    },
+    "productGroup": {
+      "uid": "<group-uuid>",
+      "type": "price",
+      "datasetId": "<data-source-uuid>",
+      "datasetCol": "<price-column-uuid>",
+      "datasetLineUuid": "<row-uuid>",
+      "description": "Prix TTC"
+    },
+    "secondarySideBar": "price"
+  }
+}
+```
+
+  The inner text shows the formatted amount (`12€50`) and `editable` is
+  `false`. Keep the `price.uuid` and shape copied from a real price placeholder
+  in the account; do not invent the variable UUID.
+
+**Inner `element` geometry.** Observed placeholders keep the nested element at
+the outer frame's centre rather than at its top-left corner:
+
+- Text and price: inner `Textbox` (name `TextboxElement`), `left = outer.left +
+  outer.width / 2`, `top = outer.top + outer.height / 2`, `width =
+  outer.width`, `lineHeight: 1`, `scaleX = scaleY = 1`, and `height = lineCount
+  × fontSize × 1.13`. The outer `height` is the inner height plus a small
+  padding (about `0.7` in observed slides). Give the outer frame a width that
+  fits the chosen lines; wrapping is driven by the outer width.
+- Image: inner `Img` (name `ImgElement`) with the bitmap's **natural**
+  `width`/`height`, uniform `scaleX === scaleY` sized from the outer frame
+  (`max(frameW/natW, frameH/natH)` for `cover`, `min(...)` for `contain`), and
+  `left`/`top` at the frame centre. Keep the outer `objectFit` and alignment
+  fields (`verticalAlign`, `horizontalAlign`).
+- Leave the placeholders unlocked (no `lock`/`locked`) and keep their inner
+  textbox `editable: true` so the text stays editable; only the price inner
+  textbox is `editable: false`.
+- Copy live values from the selected row into the inner `text` (formatted
+  price for `price`, raw column text otherwise) so the un-hydrated preview
+  reads correctly until SAii resolves the row.
+
+**Steps.**
+
+1. `list_data_sources` → `get_data_source` to map field names to column UUIDs,
+   then `list_data_source_rows` for the chosen row (`uuid` = `datasetLineUuid`)
+   and its values.
+2. Decide which fields are product-driven (photo, name, designation, price,
+   unit, total, description) and give them all the same group UUID; keep
+   campaign copy (dates, offer, legal mentions, agency, logo) static.
+3. Build the placeholders, then preview by hydrating the inner texts visually:
+   wrap `TextboxPlaceholder` text at the outer width with `line-height =
+   fontSize × 1.13` px inside a flex frame aligned by `verticalAlign`; render
+   `ImagePlaceholder` with `object-fit`.
+4. **Swap-proof the layout against the whole column**, not only the selected
+   row. Column values vary widely: names and descriptions can wrap over many
+   lines or be empty, prices range from a few euros to four-digit amounts, and
+   unit strings range from short to long. Price cells may also contain
+   inconsistent whitespace or separators; parse defensively and format the
+   display string without inventing values. Before writing, check:
+   - **Price frame vs. amount magnitudes.** Measure the widest formatted price
+     the column can produce at the chosen font size/weight (for example a
+     four-digit amount with `€` and two decimals) and size the frame for it,
+     or reduce the size / widen the frame while keeping it clear of the unit
+     and the panel curve. If the frame only fits small amounts, say so.
+   - **Line counts for copy.** Measure designation, description, total and unit
+     wrap at the outer width with the actual font; make sure the tallest
+     realistic case (2-3 lines) still fits inside the card/panel and keeps
+     clear of neighbouring blocks and curved edges. Prefer wrapping over
+     shrinking below legibility.
+   - **Empty or malformed cells.** Some rows may have empty fields or
+     unparseable price strings. Do not render `NaN` or blank artifacts; note
+     them as data-quality issues and validate only rows with usable values.
+5. **Verify before delivery.** Write the slide, read it back with `get_slide`,
+   and confirm: every member shares one `groupId`/`uid`; each `datasetCol`
+   matches the intended column; each inner `text` equals the source row value
+   (formatted price for `price`); `price.input` equals the numeric amount;
+   inner elements are centred on their frames, text uses `lineHeight: 1` with
+   height `lines x fontSize x 1.13`, and images keep a uniform scale. Render
+   the hydrated preview and check ink stays inside the card, panel and curved
+   edges. Report the layout limits (price digits, copy length, unit length)
+   in the delivery message so the user knows which rows will need adjustment.
+   shares the group UUID, each `datasetCol` matches the intended column, and
+   the values equal the source row.
+
+## Reusing an existing theme or template
+
+When the user names an existing brand theme, campaign or format ("same theme
+as the summer flyer", "A4 poster like the others"), reuse what is already in
+the account instead of inventing a layout:
+
+1. Find reference playlists with `list_playlists` (`search`, `tags`, `type`).
+   Their `width`/`height` shows the canvas used for each format (for example
+   `794×1123` or `595.2756×841.8898` for A4 portrait).
+2. List their slides with `list_playlist_slides`, then read one or two model
+   scenes with `get_slide`. From the elements, extract the palette
+   (`#RRGGBBAA`), font families/weights, logo `ImagePlaceholder` frames with
+   their natural dimensions and URLs, and decorative `Path` shapes.
+3. Fetch the referenced `/uploads/...` assets (plain GET) to see them, and copy
+   the `Path` geometry and colors verbatim when reusing a theme shape.
+4. Rebuild only what changes (title, product, price, description) and keep the
+   theme's colors, fonts, logo placement and rounded-card language. Tag the new
+   playlist consistently so it can be found again.
+5. Keep reused decorative `Path` shapes at uniform scale: set
+   `scaleX === scaleY` (or copy the source element's original uniform scale)
+   rather than stretching a blob or rounded price card along one axis. A
+   stretched signature shape changes the theme's silhouette and its curved edge
+   can drift into nearby copy. When a panel must hold more copy, scale the whole
+   shape uniformly and wrap the text (for example split a product name over two
+   lines) instead of widening the panel alone.
+
+Data-source dates describe when the source was prepared, not today. If a
+campaign date in a data source or reference slide is already in the past, do
+not publish it on a new flyer; omit the date or ask the user for the new one,
+and keep evergreen mentions only.
+
+## Product data in data sources
+
+Product sheets and their photos often live in data sources, not in the media
+library. Searching `list_media` for a product name may return nothing while
+the product exists in a table.
+
+1. `list_data_sources` (optional `search`, `page`, `pageSize`) to find the
+   table, then `get_data_source` to read its ordered `fields[]` (`uuid`,
+   `name`, `kind`, `position`).
+2. `list_data_source_rows` (`sourceUuid`, `page`, `pageSize` up to 100, optional
+   `rowUuids`) returns `items[]` with `position`, `uuid` and `values` keyed by
+   **field UUID**, not field name. Map names to UUIDs first.
+3. Media fields hold relative `/uploads/...` paths (see
+   [Asset URLs and natural dimensions](#asset-urls-and-natural-dimensions)).
+   Text fields may contain encoding artifacts (`Â` before a non-breaking
+   space) or decimal price strings with a dot (`"249.00"`). Clean the text and
+   format the price for the design (`249€00`), but never invent a price or a
+   spec that is not in the fields; if a field is empty, leave it out.
 
 ## Media in slides
 
